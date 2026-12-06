@@ -36,11 +36,15 @@ Artifacts are written to `build/<minecraft>/<loader>/libs/`. Distribute the prod
 
 There is one shared source root: `common/`. Add a small platform capability when shared logic needs a Minecraft operation, then implement it in the affected adapters. Do not duplicate gameplay rules across initializers.
 
+Each target compiles the root shared sources, its version's shared sources, and its loader sources together. No copying into version folders is needed. Every `check`/`build` runs `verifySourceLayout` against the effective compiler and resource inputs after the loader plugin configures them. Its local report is `build/<minecraft>/<loader>/reports/source-layout.json`. The artifact verifier checks that every shared class and shared resource is packaged in the production JAR.
+
 Client features belong in a `client` package and must be reached exclusively from loader client initialization. A package is not an isolation mechanism: shared bootstrap code must never reference client classes. The starter contains no client-only code.
 
 The example initializes a JSON configuration and supplies a unit-tested reward policy. It does not register content or subscribe to player events. Those operations need explicit platform capabilities appropriate to the feature.
 
-Older NeoGradle targets fetch client media for client launch and IDE preparation, rather than ordinary compilation and common-logic tests. Pass `-PdownloadAssets=true` to `modw` if a custom test or task needs those assets. Network connections in the build JVM have finite default timeouts.
+Older NeoGradle targets fetch client media for client launch and IDE preparation, rather than ordinary compilation and common-logic tests. Pass `-PdownloadAssets=true` to `modw` if a custom test or task needs those assets. The build JVM sets finite default URLConnection timeouts; native tools can have independent network settings.
+
+These targets use a distinct asset-index filename per Minecraft version while sharing immutable, content-addressed asset objects. A standard-library Python helper prepares and verifies those objects atomically instead of NeoGradle's whole-directory asset-cache restore. It consumes the native plugin's version metadata and honors offline mode. This avoids cross-version cache replacement during concurrent launches without adding a compatibility framework.
 
 ## Customize the template
 
@@ -66,11 +70,41 @@ The root Gradle project is a lightweight dispatcher; the authoritative target bu
 
 For IDE development, configure a target once with the launcher, then import `.gradle/build-roots/<minecraft>/<loader>` as the Gradle project. Use that profile's Gradle JDK (21 or 25). Its source roots point back to the real `common/` and `versions/` directories. Import one target at a time to avoid overlapping IDE source roots. Importing the repository root provides dispatcher tasks rather than a Minecraft development classpath.
 
-Duplicate Java classes and resource paths fail validation. Resource overlays are not silently merged. Keep version-specific formats out of the universal resource directory. No snapshots, dynamic plugin ranges, automatic dependency updates, or automatic server EULA acceptance are configured.
+Duplicate Java classes and resource paths fail validation. Resource overlays are not silently merged. Keep version-specific formats out of the universal resource directory. No Minecraft snapshot releases, dynamic plugin ranges, automatic dependency updates, or automatic server EULA acceptance are configured.
+
+Legacy Forge 1.16.1–1.16.4 uses the exact MCP mapping snapshot in its official MDK. These are mapping datasets for stable Minecraft releases. Applying Mojang method names to those historical Forge binary patches can create duplicate methods at client startup. Later Forge targets use official Mojang mappings.
+
+Forge 1.16.4 pins ModLauncher 8.1.3 to support current Java 8 updates; its original launcher references a JDK-internal constructor that changed. Modern Forge combines classes and resources in each source set's output directory, following its MDK module layout. Forge 1.21.6+ also pins the event-bus annotation processor from its exact MDK. Version-specific `pack.mcmeta` files live under each version's shared resources, so no universal pack-format assumption is made.
+
+Forge 1.21 pins jopt-simple 5.0.4 as required by its MDK, preventing a transitive upgrade from changing its Java module name. NeoForge 1.20.4+ uses typed dependency declarations; 1.20.4 still retains the older `mods.toml` filename. Validation checks these schema differences before building and when inspecting production JARs. Development-tool dependency pins do not update an independently installed production loader.
+
+Forge 1.21+ requests at least NightConfig 3.8.3 for Forge's internal configuration files. This fixes the older library's non-daemon file-watcher executor that can keep a stopped server JVM alive. The example mod itself continues to use Gson JSON configuration.
+
+## Local game launches
+
+```powershell
+.\modw.bat '-Pmc=1.20.1' '-Ploader=fabric' runClient
+.\modw.bat '-Pmc=1.20.1' '-Ploader=forge' runServer
+.\modw.bat '-Pmc=1.21.1' '-Ploader=neoforge' runClient
+```
+
+Run directories default to `run/<minecraft>/<loader>/client` or `server`, resolved from the repository location. Optional `-PrunRoot=another-run-folder` changes that root; relative paths are repository-relative. Both the selector and root Gradle dispatcher forward this option. Accept Minecraft's EULA yourself before starting a dedicated world.
+
+Server runs forward console input. The smoke-test helper supports `--stop-method console` to verify that a typed `stop` reaches the server; its default RCON method checks graceful shutdown independently of terminal input.
+
+Client runs extract bundled LWJGL native libraries inside their own run directory, keeping versions and loaders separate from the shared system temporary directory.
+
+`tools/kyro/runtime.py` provides repeatable isolated startup checks. Supply `--target <minecraft>/<loader>` (repeatable), `--mode client` or `--mode server`, `--run-root <external-folder>`, and `--report-dir <external-folder>`. Use up to `--workers 4`; memory limits may reduce concurrency. Server checks require your explicit `--accept-eula`, use fresh loopback-only worlds, and request a graceful stop after world startup. Client checks require shared initialization, JSON config, audio and texture loading, then 15 seconds of continued execution. They terminate their own test process trees afterward. These are startup checks; they do not claim visual correctness or gameplay coverage. `--all` selects the full inventory; `--resume` reuses successful reports only when code and pins have not changed.
+
+Smoke runs cap the game heap at 1536 MiB and expose two logical processors to each game JVM. These limits apply only to the helper's `-PsmokeTest=true` launches.
+
+Machine-specific JDK and cache locations belong exclusively in ignored `local.properties` or environment variables. No personal installation locations are required by tracked build files. `python tools/kyro/portability.py` checks distributable files, and ZIP exports run this check automatically.
+
+For a source-only relocation check, run `python tools/kyro/relocation.py --destination-root <external-folder> --target 1.16.1/fabric`. It copies indexed source files into a new folder, transfers JDK/cache choices through the child process environment, and builds there without copying `local.properties` or repository build caches.
 
 ## Verification and support claims
 
-The initial template baseline was locally build-verified on Windows on 2026-11-02: all 98 catalogued targets passed compilation, common tests, production-JAR metadata/content checks, and Java bytecode target checks. Game launches and gameplay were not exercised. Rebuild after customizing or changing dependencies.
+The pinned template baseline was locally build-verified on Windows on 2026-11-02: all 98 catalogued targets passed compilation, common tests, production-JAR metadata/content checks, and Java bytecode target checks. Native startup checks are recorded separately from build checks. Rebuild and repeat the relevant launch checks after customizing or changing dependencies.
 
 `targets.json` records **availability**, not a support promise. Entries start as `unverified`. Upstream Maven availability alone does not prove a toolchain compiles or launches correctly. Local build reports and CI results provide the evidence for a target. Do not label an entire version family supported based on one representative build.
 
@@ -97,6 +131,8 @@ python tools/kyro/verify.py --target 1.20.1/forge --target 26.3/fabric
 
 The verifier checks production JAR contents, expanded metadata, and test results, then updates each target's build status. Detailed evidence stays in the sibling `minecraft-mod-template-support/verification` directory. `build-verified` means compilation, tests, and packaging passed; runtime testing is still required.
 
+Use `python tools/kyro/runtime_report.py --report-dir <runtime-reports> --build-report-dir <build-reports>` to summarize the latest result for every target. Optional `--output <external-file>` writes a portable JSON report containing statuses and artifact checksums without local machine paths. `--require-complete` fails unless every target has successful build, client-startup, and server-startup evidence. A later failed attempt supersedes an earlier success.
+
 `python tools/kyro/verify.py --audit-only` rechecks existing artifacts and their test reports without rebuilding. Parallel batches may use separate report directories with `--no-catalog-update`; consolidate them afterward with repeated `--merge-reports <directory>` options. Consolidation validates each report's JAR checksum before updating the inventory.
 On Windows the verifier caps the requested parallelism using available memory, budgeting roughly 3 GiB per worker with a 2 GiB reserve. Two workers are the default; up to four are supported. `--resume` skips targets already marked build-verified; use it only when source and build configuration have not changed since those results.
 
@@ -114,5 +150,8 @@ You can also set `java.8.home`, `java.16.home`, `java.17.home`, `java.21.home`, 
 * [Forge official MDKs](https://files.minecraftforge.net/)
 * [NeoForge ModDevGradle](https://github.com/neoforged/ModDevGradle)
 * [NeoGradle](https://github.com/neoforged/NeoGradle)
+* [Minecraft pack metadata](https://www.minecraft.net/en-us/article/minecraft-snapshot-25w31a)
+* [LWJGL native-library configuration](https://javadoc.lwjgl.org/org/lwjgl/system/Configuration.html#SHARED_LIBRARY_EXTRACT_PATH)
+* [NightConfig file-watcher fix](https://github.com/TheElectronWill/night-config/releases/tag/v3.8.3)
 
 The MIT license covers this template. Minecraft, loader tooling, and dependencies retain their own licenses.

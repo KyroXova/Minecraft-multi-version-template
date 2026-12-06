@@ -38,6 +38,28 @@ def forge_mdk_major(mc, forge):
     if not match: raise ValueError(f'Unrecognized Forge MDK plugin declaration for {mc}')
     return int(match[1])
 
+
+def forge_mdk_mappings(mc, forge):
+    coordinate = f'{mc}-{forge}'
+    url = f'https://maven.minecraftforge.net/net/minecraftforge/forge/{coordinate}/forge-{coordinate}-mdk.zip'
+    with zipfile.ZipFile(io.BytesIO(fetch(url))) as archive:
+        script = archive.read('build.gradle').decode('utf-8')
+    match = re.search(r"^\s*mappings\s+channel:\s*['\"]([^'\"]+)['\"],\s*version:\s*['\"]([^'\"]+)['\"]", script, re.MULTILINE)
+    if not match:
+        raise ValueError(f'Unrecognized Forge MDK mappings for {mc}')
+    return match[1], match[2]
+
+
+def forge_eventbus_validator(mc, forge):
+    coordinate = f'{mc}-{forge}'
+    url = f'https://maven.minecraftforge.net/net/minecraftforge/forge/{coordinate}/forge-{coordinate}-mdk.zip'
+    with zipfile.ZipFile(io.BytesIO(fetch(url))) as archive:
+        script = archive.read('build.gradle').decode('utf-8')
+    match = re.search(r"annotationProcessor\s+['\"]net\.minecraftforge:eventbus-validator:([^'\"]+)['\"]", script)
+    if not match:
+        raise ValueError(f'Missing Forge event-bus validator in MDK for {mc}')
+    return match[1]
+
 def write_new(path, text):
     from template import properties
     metadata = properties(ROOT / 'properties/mod.properties')
@@ -76,7 +98,7 @@ def scaffold(version, loader):
         neo_modern = loader == 'neoforge' and numeric(version) >= (1, 20, 5)
         filename = 'neoforge.mods.toml' if neo_modern else 'mods.toml'
         dependency_id = loader
-        required = 'type="required"' if neo_modern else 'mandatory=true'
+        required = 'type="required"' if loader == 'neoforge' and numeric(version) >= (1,20,4) else 'mandatory=true'
         metadata = f'''modLoader="javafml"
 loaderVersion="[1,)"
 license="${{mod_license}}"
@@ -144,7 +166,18 @@ def refresh():
         if forge:
             loaders.append('forge')
             props.update({'forge.version': forge, 'forge.gradle': fg, 'forge.profile': 'forge', 'forge.mappings.channel': 'official', 'forge.mappings.version': version})
+            if numeric(version) < (1,16,5):
+                channel, mapping_version = forge_mdk_mappings(version, forge)
+                props.update({'forge.mappings.channel':channel, 'forge.mappings.version':mapping_version})
             props['forge.reobfuscate'] = str(numeric(version)<(1,20,6)).lower()
+            if version == '1.16.4':
+                props['forge.modlauncher'] = '8.1.3'
+            if version == '1.21':
+                props['forge.jopt-simple'] = '5.0.4'
+            if numeric(version) >= (1,21):
+                props['forge.night-config'] = '3.8.3'
+            if numeric(version) >= (1,21,6):
+                props['forge.eventbus.validator'] = forge_eventbus_validator(version, forge)
             if numeric(version) >= (1,20,6) and forge_mdk_major(version,forge) == 7:
                 props.update({'forge.gradle': fg7, 'forge.profile': 'forge7'})
         parts = numeric(version)
@@ -272,9 +305,49 @@ def forge_mdks():
         if target['minecraft'] in changed: target['loaders']['forge']['status']='unverified'
     atomic_json(path,catalog)
 
+
+def legacy_forge_mappings():
+    """Use the legacy MDK mapping names expected by its binary patches."""
+    from template import properties
+    changed = []
+    for path in (ROOT / 'properties').glob('*.properties'):
+        if path.stem == 'mod' or numeric(path.stem) >= (1,16,5):
+            continue
+        pins = properties(path)
+        if 'forge' not in pins['loaders'].split(','):
+            continue
+        channel, version = forge_mdk_mappings(path.stem, pins['forge.version'])
+        pins.update({'forge.mappings.channel':channel, 'forge.mappings.version':version})
+        path.write_text('\n'.join(f'{k}={v}' for k,v in pins.items())+'\n', encoding='utf-8')
+        changed.append(path.stem)
+        print(f'Forge {path.stem}: {channel}/{version}', flush=True)
+    path = ROOT / 'targets.json'
+    catalog = json.loads(path.read_text())
+    for target in catalog['targets']:
+        if target['minecraft'] in changed:
+            target['loaders']['forge']['status'] = 'unverified'
+    atomic_json(path, catalog)
+
+
+def forge_validators():
+    from template import properties
+    paths = [path for path in (ROOT / 'properties').glob('*.properties')
+             if path.stem != 'mod' and numeric(path.stem) >= (1,21,6)]
+    def update(path):
+        pins = properties(path)
+        if 'forge' not in pins['loaders'].split(','):
+            return
+        pins['forge.eventbus.validator'] = forge_eventbus_validator(path.stem, pins['forge.version'])
+        path.write_text('\n'.join(f'{key}={value}' for key,value in pins.items())+'\n', encoding='utf-8')
+        print(f'Forge {path.stem}: eventbus-validator {pins["forge.eventbus.validator"]}', flush=True)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(update, paths))
+
 if __name__ == '__main__':
     if '--recover' in sys.argv: recover()
     elif '--add-beta-targets' in sys.argv: add_beta_targets()
     elif '--official-mappings' in sys.argv: official_mappings()
     elif '--forge-mdks' in sys.argv: forge_mdks()
+    elif '--legacy-forge-mappings' in sys.argv: legacy_forge_mappings()
+    elif '--forge-validators' in sys.argv: forge_validators()
     else: refresh()

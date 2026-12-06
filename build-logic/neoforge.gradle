@@ -4,8 +4,8 @@ if (targetPins.getProperty('neoforge.plugin') == 'net.neoforged.moddev') {
     neoForge {
         version = targetPins.getProperty('neoforge.version')
         runs {
-            client { client(); gameDirectory = new File(templateRoot,"run/${targetMinecraft}/neoforge/client") }
-            server { server(); gameDirectory = new File(templateRoot,"run/${targetMinecraft}/neoforge/server") }
+            client { client(); gameDirectory = new File(templateRunRoot,"${targetMinecraft}/neoforge/client") }
+            server { server(); gameDirectory = new File(templateRunRoot,"${targetMinecraft}/neoforge/server") }
         }
         mods { examplemod { sourceSet sourceSets.main } }
     }
@@ -16,6 +16,26 @@ if (targetPins.getProperty('neoforge.plugin') == 'net.neoforged.moddev') {
     }
     def requestedTasks = gradle.startParameter.taskNames.collect { it.toLowerCase() }
     tasks.matching { it.name.endsWith('DownloadAssets') }.configureEach {
+        // Older NeoGradle otherwise shares one mutable index across Minecraft versions.
+        assetIndex.set("template-${targetMinecraft}")
+        // Its directory-cache restore can replace assets another version is using.
+        actions.clear()
+        inputs.file(new File(templateRoot,'tools/kyro/minecraft_cache.py'))
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+        doLast {
+            def python = System.getProperty('os.name').toLowerCase().contains('windows') ? 'python' : 'python3'
+            def index = versionJson.get().assetIndex
+            def metadataFile = new File(project.buildDir,'template-assets/version.json')
+            metadataFile.parentFile.mkdirs()
+            metadataFile.setText(groovy.json.JsonOutput.toJson([id:targetMinecraft,
+                assetIndex:[id:index.id, url:index.url.toString(), sha1:index.sha1, size:index.size]]),'UTF-8')
+            def arguments = [python, new File(templateRoot,'tools/kyro/minecraft_cache.py').absolutePath,
+                targetMinecraft, '--assets', '--metadata', metadataFile.absolutePath,
+                '--asset-index-name', assetIndex.get()]
+            if (gradle.startParameter.offline) arguments.add('--offline')
+            project.exec { commandLine arguments }
+        }
         onlyIf('Client assets are required for client launch or IDE setup') {
             project.findProperty('downloadAssets') == 'true' || requestedTasks.any {
                 it.contains('client') || it.contains('prepare') || it.contains('idea') || it.contains('eclipse') || it.contains('rundata')
@@ -33,7 +53,7 @@ if (targetPins.getProperty('neoforge.plugin') == 'net.neoforged.moddev') {
     runs {
         configureEach {
             modSource sourceSets.main
-            workingDirectory = new File(templateRoot,"run/${targetMinecraft}/neoforge/${name}")
+            workingDirectory = new File(templateRunRoot,"${targetMinecraft}/neoforge/${name}")
         }
         client { }
         server { }

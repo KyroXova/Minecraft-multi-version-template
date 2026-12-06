@@ -3,7 +3,34 @@ from pathlib import Path
 import json
 import os
 import shutil
+import time
 import uuid
+
+
+def atomic_bytes(path, data):
+    """Publish a verified cache object, tolerating another downloader's file lock."""
+    path = Path(path)
+    temporary = path.with_name(path.name+'.'+uuid.uuid4().hex+'.tmp')
+    try:
+        with temporary.open('xb') as output:
+            output.write(data)
+        for attempt in range(30):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                try:
+                    if path.read_bytes() == data:
+                        return
+                except OSError:
+                    pass
+                if attempt == 29:
+                    raise
+                time.sleep(0.2)
+    finally:
+        if temporary.is_file():
+            assert temporary.parent.resolve() == path.parent.resolve()
+            temporary.unlink()
 
 def atomic_json(path, value):
     path = Path(path)

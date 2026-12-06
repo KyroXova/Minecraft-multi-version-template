@@ -7,6 +7,8 @@ from template import ROOT, validate
 
 def export(destination):
     validate()
+    from portability import check
+    check()
     destination = destination.resolve()
     if destination.is_relative_to(ROOT.resolve()):
         raise ValueError('Export destination must be outside the template repository.')

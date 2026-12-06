@@ -72,6 +72,17 @@ def gradle(arguments):
             pass
     return process.wait()
 
+def check_dependency_schema(data, mc, loader):
+    modern = loader == 'neoforge' and tuple(int(part) for part in mc.split('.')) >= (1,20,4)
+    for dependencies in data.get('dependencies', {}).values():
+        for dependency in dependencies:
+            if modern:
+                assert 'mandatory' not in dependency, f'{mc}/{loader}: deprecated mandatory dependency field'
+                assert dependency.get('type') in ('required','optional','incompatible','discouraged'), f'{mc}/{loader}: missing dependency type'
+            else:
+                assert isinstance(dependency.get('mandatory'), bool), f'{mc}/{loader}: missing mandatory dependency flag'
+
+
 def validate():
     targets = inventory()
     assert 'tools/kyro/template.py' in (ROOT / 'modw').read_text(), 'Root shell launcher must select a target'
@@ -122,7 +133,8 @@ def validate():
             else:
                 import tomllib
                 metadata_file = next((base / 'resources/META-INF').glob('*.toml'))
-                tomllib.loads(metadata_file.read_text().replace('${mod_id}','validationmod'))
+                parsed = tomllib.loads(metadata_file.read_text().replace('${mod_id}','validationmod'))
+                check_dependency_schema(parsed, mc, loader)
     print(f'PASS: {len(targets)} releases, {sum(len(t["loaders"]) for t in targets)} targets; source isolation, metadata, duplicate classes/resources, property consistency.')
 
 def main():

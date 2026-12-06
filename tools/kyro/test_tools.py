@@ -37,6 +37,17 @@ class TemplateToolsTest(unittest.TestCase):
         result = self.run_tool('customize.py','--id','../escape','--group','org.sample','--name','Sample')
         self.assertNotEqual(0,result.returncode)
 
+    def test_deprecated_neoforge_dependency_rejected(self):
+        path = self.copy / 'versions/1.20.4/neoforge/src/main/resources/META-INF/mods.toml'
+        original = path.read_text()
+        try:
+            path.write_text(original.replace('type="required"','mandatory=true',1))
+            result = self.run_tool('template.py','validate')
+            self.assertNotEqual(0,result.returncode)
+            self.assertIn('deprecated mandatory',result.stdout+result.stderr)
+        finally:
+            path.write_text(original)
+
     def test_overlapping_mod_ids_are_not_replaced_twice(self):
         metadata = properties(self.copy / 'properties/mod.properties')
         mod_id = metadata['mod.id']+'plus'

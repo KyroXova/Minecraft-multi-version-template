@@ -2,7 +2,7 @@
 import ctypes
 import os
 
-def worker_budget(requested):
+def worker_budget(requested, per_worker_gib=3):
     if os.name != 'nt': return requested
 
     class MemoryStatus(ctypes.Structure):
@@ -17,6 +17,6 @@ def worker_budget(requested):
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
         raise OSError('Unable to inspect available memory')
     available_gib = status.available_physical/1024**3
-    workers = max(1,min(requested,int((available_gib-2)/3)))
+    workers = max(1,min(requested,int((available_gib-2)/per_worker_gib)))
     print(f'Available memory: {available_gib:.1f} GiB; using {workers} build worker(s).',flush=True)
     return workers

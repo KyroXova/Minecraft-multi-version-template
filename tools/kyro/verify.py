@@ -6,12 +6,13 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import zipfile
 import xml.etree.ElementTree as ET
-from template import ROOT, inventory, properties, validate
+from template import ROOT, inventory, properties, validate, check_dependency_schema
 from storage import atomic_json, require_space
 from resources import worker_budget
 
@@ -26,6 +27,15 @@ def inspect_artifact(mc, loader):
         package = metadata['mod.group'].replace('.','/')+'/'+metadata['mod.id']
         assert package+'/TemplateMod.class' in names, 'Shared initializer missing'
         assert package+f'/{loader}/Entrypoint.class' in names, 'Loader entrypoint missing'
+        for source in (ROOT / 'common/src/main/java').rglob('*.java'):
+            source_package = re.search(r'package\s+([\w.]+);', source.read_text())[1]
+            expected = source_package.replace('.', '/') + '/' + source.stem + '.class'
+            assert expected in names, f'Shared class missing: {expected}'
+        for resource_root in (ROOT / 'common/src/main/resources', ROOT / 'versions' / mc / 'common/src/main/resources'):
+            for resource_file in resource_root.rglob('*'):
+                if resource_file.is_file() and resource_file.name != '.gitkeep':
+                    expected = resource_file.relative_to(resource_root).as_posix()
+                    assert expected in names, f'Shared resource missing: {expected}'
         target_java = int(properties(ROOT / 'properties' / f'{mc}.properties')['java.release'])
         for name in (package+'/TemplateMod.class',package+f'/{loader}/Entrypoint.class'):
             assert int.from_bytes(archive.read(name)[6:8],'big') == target_java+44, 'Incorrect Java bytecode target'
@@ -41,6 +51,7 @@ def inspect_artifact(mc, loader):
             import tomllib
             data = tomllib.loads(content)
             assert data['mods'][0]['modId'] == metadata['mod.id']
+            check_dependency_schema(data, mc, loader)
     suites = [ET.parse(path).getroot() for path in (directory / 'test-results/test').glob('TEST-*.xml')]
     assert suites, 'Test reports missing'
     assert sum(int(s.get('failures','0'))+int(s.get('errors','0')) for s in suites) == 0

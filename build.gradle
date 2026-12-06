@@ -16,7 +16,11 @@ tasks.named('clean') {
 }
 ['runClient', 'runServer'].each { targetTask ->
     tasks.register(targetTask, Exec) {
-        commandLine python, helper, 'gradle', "-Pmc=${project.findProperty('mc') ?: '1.20.1'}", "-Ploader=${project.findProperty('loader') ?: 'fabric'}", targetTask
+        def arguments = [python, helper, 'gradle', "-Pmc=${project.findProperty('mc') ?: '1.20.1'}", "-Ploader=${project.findProperty('loader') ?: 'fabric'}"]
+        if (project.hasProperty('runRoot')) arguments.add("-PrunRoot=${project.property('runRoot')}")
+        arguments.add(targetTask)
+        commandLine arguments
+        if (targetTask == 'runServer') standardInput = System.in
     }
 }
 tasks.register('coreCheck', Exec) { commandLine python, helper, 'core' }

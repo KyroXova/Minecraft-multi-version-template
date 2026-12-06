@@ -12,7 +12,7 @@ dependencies {
 }
 loom {
     runs {
-        client { client(); runDir(new File(templateRoot,"run/${targetMinecraft}/fabric/client").absolutePath) }
-        server { server(); runDir(new File(templateRoot,"run/${targetMinecraft}/fabric/server").absolutePath) }
+        client { client(); runDir(new File(templateRunRoot,"${targetMinecraft}/fabric/client").absolutePath) }
+        server { server(); runDir(new File(templateRunRoot,"${targetMinecraft}/fabric/server").absolutePath) }
     }
 }
